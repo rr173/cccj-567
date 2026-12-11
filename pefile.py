@@ -8038,3 +8038,26 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------------------
+# Optional icon-resource merging support.
+#
+# The implementation lives in the sibling ``icon_merge`` module (standard
+# library only).  Re-export the main entry points here so callers can use
+# ``pefile.merge_icon_groups(...)`` as well as ``icon_merge.merge_icon_groups``.
+# The import is best-effort: a standalone/installed pefile without the sibling
+# module keeps working exactly as before.
+# ---------------------------------------------------------------------------
+try:
+    from icon_merge import (  # type: ignore  # noqa: F401
+        IconGroupSelection,
+        IconMerger,
+        IconMergeError,
+        IconMergeResult,
+        merge_icon_groups,
+        merge_icon_resources,
+        read_icon_group,
+    )
+except Exception:  # pragma: no cover - sibling module optional
+    pass

@@ -98,6 +98,66 @@ dumps can be updated independently.
   * [PE Tree](https://github.com/blackberry/pe_tree)
   * [icoextract](https://github.com/jlu5/icoextract)
 
+## Icon resource merging (`icon_merge`)
+
+The sibling module `icon_merge.py` combines selected `RT_GROUP_ICON` resources
+(and every `RT_ICON` they reference, resolved in the **exact** source language)
+from one or more numeric-id x86 PE32 resource DLLs into a single standalone
+resource DLL.  The output contains only the selected groups and the images they
+need; byte-identical images are stored once and shared between groups (this is
+what makes an 8-group / 128+32 px acceptance bundle fit in a 160 KiB budget).
+The writer emits canonical resource offsets that both `pefile` and the Windows
+resource layout accept; the generated DLL is re-parsed and byte-compared before
+it is atomically published.
+
+```python
+from icon_merge import IconGroupSelection, merge_icon_groups
+
+selections = [
+    # source DLL, source RT_GROUP_ICON id, Windows LCID, target RT_GROUP_ICON id
+    IconGroupSelection("region_a.dll", 7, 0x0409, 100),
+    IconGroupSelection("region_b.dll", 3, 0x0409, 101),
+    # the same target group id may carry several language versions:
+    IconGroupSelection("region_a.dll", 7, 0x0804, 100),
+]
+result = merge_icon_groups("merged_icons.dll", selections)
+print(result.file_size, result.icon_resource_count)
+```
+
+Selections also accept dicts (`source`/`source_path`/`source_dll`,
+`source_group_id`/`group_id`, `language`/`lang`/`lcid`,
+`target_group_id`/`target_id`) and `(source, source_group_id, language,
+target_group_id)` tuples; at most 32 selections are allowed and each
+`(target_group_id, language)` pair must be unique.  The same API is available
+as `iconmerge.merge_icon_groups`, `icon_resources.merge_icon_groups`,
+`icon_merger.merge_icon_groups`, `pefile.merge_icon_groups`, and through the
+fluent `IconMerger` class.  A JSON spec can be driven from the CLI:
+`python -m icon_merge spec.json`.
+
+Every failure raises `IconMergeError` with a stable `code` and context
+attributes (`source_path`, `selection_index`, `source_group_id`, `language`,
+`icon_id`, `location`).  Distinguishable codes include:
+
+| code | condition |
+| --- | --- |
+| `bad_pe_magic` | missing/incorrect `MZ` or `PE\0\0` signature / non-PE32 optional magic |
+| `resource_directory_truncated` | a directory on the selected type/id/language path is cut or out of range |
+| `group_not_found` | the requested source group (exact id + language) is absent |
+| `group_table_truncated` | the `GRPICONDIR` header/entries are shorter than `idCount` requires |
+| `icon_not_found` | a referenced `RT_ICON` id is missing in the group's exact language (other languages do not substitute) |
+| `icon_data_out_of_range` | an image resource's RVA/size runs past the file or its section |
+| `dib_truncated` / `dib_invalid` | the `BITMAPINFOHEADER` DIB is internally truncated or unsupported |
+| `group_length_mismatch` | `GRPICONDIRENTRY.dwBytesInRes` differs from the `RT_ICON` resource size |
+| `duplicate_target` | the same `(target_group_id, language)` is selected twice |
+| `too_many_selections` / `invalid_selection` / `invalid_target` | request validation |
+
+All source extraction and output construction happen in memory; the result is
+written to a temp file in the target directory and moved into place with
+`os.replace`, so a failed merge never creates the target and never modifies an
+existing one.  The module keeps no global state and can be reused after a
+failure in the same process.  A self-contained regression suite lives in
+`tests/test_icon_merge_feature.py`.
+
 ## Additional resources
 
 PDFs of posters depicting the PE file format:

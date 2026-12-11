@@ -49,6 +49,12 @@ path = "pefile.py"
 include = [
     "/pefile.py",
     "/peutils.py",
+    "/icon_merge.py",
+    "/iconmerge.py",
+    "/icon_resources.py",
+    "/icon_merger.py",
+    "/icon_resource_merger.py",
+    "/icon_combiner.py",
     "/ordlookup",
 ]
 
