@@ -158,6 +158,53 @@ existing one.  The module keeps no global state and can be reused after a
 failure in the same process.  A self-contained regression suite lives in
 `tests/test_icon_merge_feature.py`.
 
+## Microsoft COFF static library verification and link planning (`cofflib`)
+
+`pefile` reads PE images, not the `ar` archives used for Windows static
+libraries, so a `.lib` handed to it fails on the DOS-header magic.  The
+standalone `cofflib` module fills that gap for release-time archive checks.
+
+`cofflib.plan_link(library_paths, entry_symbols)` takes libraries ordered by
+search priority and external entry symbols (raw `bytes`, or `str` encoded as
+UTF-8) and returns a `LinkPlan` describing the offline link selection:
+
+* it fully verifies the archive structure — magic, member headers, padding,
+  longname references, both linker member directories and their counts and
+  member indices — and requires the two linker members (big- and
+  little-endian) to declare identical symbol-to-member relations;
+* only AMD64 classical COFF objects are accepted; import objects, weak
+  externals, common symbols and COMDAT sections raise `ArchiveFormatError`;
+* libraries are searched in priority order, the physically earliest
+  declaring member wins within a library, each member is selected at most
+  once, and a selected member's strong definitions are checked against both
+  directories before its external references extend the demand queue;
+* demands without a current candidate stay unresolved and are retried after
+  later selections; multiple selected definers of one symbol are reported as
+  a conflict on the relevant needs while the rest of the plan still completes.
+
+Symbol names never need to be held in memory wholesale.  The directories are
+kept in compact `array` hash tables that store hashes and intra-member name
+offsets, and names are read back on demand through `pread`.  On two libraries
+totaling ~1.5 million symbol relations with 96-byte average symbol names and
+fewer than 20 selected members, the resident-set high-water increase from just
+before opening the inputs stays under the 96 MiB budget (measured around
+55 MiB).  Malformed input raises `ArchiveFormatError` carrying the library
+path and the relevant member and file offsets, and because the module holds no
+global mutable state a failed call never affects later calls in the same
+process.
+
+`cofflib.verify_archive(path)` validates one archive and both directories
+without planning.  A small CLI is also available:
+
+```
+python cofflib.py verify path/to/library.lib
+python cofflib.py plan first.lib second.lib --symbol entry_one --symbol entry_two
+```
+
+The regression suite (including a synthetic large-library memory benchmark in
+`tests/bench_cofflib.py`) lives in `tests/test_cofflib.py` and runs without
+third-party dependencies via `python -I tests/test_cofflib.py`.
+
 ## Additional resources
 
 PDFs of posters depicting the PE file format:
