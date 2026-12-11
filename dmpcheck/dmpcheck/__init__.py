@@ -24,6 +24,15 @@ import os
 import struct
 from dataclasses import dataclass, field
 
+from .redact import (
+    RedactionRangeError,
+    RedactionResult,
+    StreamDirectoryError,
+    SystemInfoError,
+    ThreadTableError,
+    redact_dump,
+)
+
 __all__ = [
     "DumpFormatError",
     "DumpMagicError",
@@ -36,6 +45,13 @@ __all__ = [
     "MissingRun",
     "SectionVerification",
     "verify_section",
+    # 脱敏发布（redact_dump 的异常类见 dmpcheck.redact）
+    "StreamDirectoryError",
+    "SystemInfoError",
+    "ThreadTableError",
+    "RedactionRangeError",
+    "RedactionResult",
+    "redact_dump",
 ]
 
 # ---------------------------------------------------------------------------

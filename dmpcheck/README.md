@@ -67,11 +67,81 @@ result = verify_section(
 独立进程从“导入库后、打开输入前”到返回完整结果的 RSS 高水位增量不超过
 96 MiB（实测远低于该值）。
 
+---
+
+# 脱敏发布：`dmpcheck.redact`
+
+把一份标准 AMD64 Minidump 按虚拟地址半开区间遮盖后，重写成普通读取器可独立
+打开的新 Minidump。本次只处理 `SystemInfoStream`、`ThreadListStream` 与
+`MemoryListStream` 三种流；其余流（如 `Memory64ListStream`、模块表等）不会
+进入成品。
+
+## 接口
+
+```python
+from dmpcheck import redact_dump
+
+result = redact_dump(
+    "crash.dmp",                       # 源 Minidump
+    "crash.redacted.dmp",              # 目标路径（已存在则拒绝覆盖）
+    [(0x7FF9_1234_0000, 0x7FF9_1234_1000),  # 遮盖区间，半开 [start, end)
+     (0x0000_0001_0000_2000, 0x0000_0001_0000_2080)],
+    block=1 << 20,                     # 可选，分块大小，默认 1 MiB
+)
+```
+
+### 返回值 `RedactionResult`
+
+| 字段 | 含义 |
+| --- | --- |
+| `output_path` / `output_size` | 成品路径与字节数 |
+| `thread_count` / `memory_record_count` | 保留的线程数与全局内存记录数 |
+| `data_segment_count` | 合并后输出文件中的物理数据段数（重叠视图共享） |
+| `redacted_bytes` | 落在遮盖区间内的已采集字节总数 |
+| `redacted_ranges` | 校验、合并后的遮盖区间（有序、互不重叠、相邻合并） |
+
+### 保留与遮盖语义
+
+- **完整保留**：系统信息、线程身份（ThreadId/Teb/优先级等）、线程上下文、
+  每个线程栈的虚拟地址范围，以及全局内存记录采集到的地址集合。
+- **遮盖**：所有内存视图（线程栈 + 全局记录）中，落在遮盖区间内的已采集字节
+  一律写零；区间外字节原样保留；源文件未采集的地址在成品中依旧不存在。
+- **按虚拟地址判定**：物理位置相同但虚拟地址不同的记录，各自按自身虚拟地址
+  决定是否遮盖。
+- **冲突拒绝**：多份记录对同一未遮盖（实际上对任意）虚拟地址给出的字节不
+  一致时拒绝发布，错误消息指出冲突的虚拟地址。
+- **去重存储**：重叠/相邻视图在成品中合并为同一段物理字节，栈与全局记录可
+  共享同一文件区间，因此重复副本不会放大成品体积。
+- **无残留**：成品只含三种保留流及其引用的数据，不携带源文件尾部、空隙或未被
+  保留记录引用的内容；被遮盖地址的原始字节在成品任何位置都不存在。
+
+### 错误类型（`dmpcheck.redact` 命名空间，彼此可区分）
+
+| 异常 | 触发条件 |
+| --- | --- |
+| `DumpMagicError` | MDMP 签名/版本/实现判定字段错误，或头部读不全 |
+| `StreamDirectoryError` | 流目录读不全、计数越界或目录条目指向文件外 |
+| `SystemInfoError` | SystemInfoStream 缺失/截断，或不是 AMD64 |
+| `ThreadTableError` | 线程表缺失/截断，或某线程的栈、上下文引用数据不完整（消息带线程序号与 ThreadId） |
+| `MemoryRecordError` | MemoryListStream 缺失/截断、记录地址回绕或指向文件外（消息带记录序号与虚拟地址） |
+| `OverlapConflictError` | 多视图在同一虚拟地址给出不同字节（消息带冲突虚拟地址） |
+| `RedactionRangeError` | 调用方遮盖区间不合法（端点非整数、倒置、越界） |
+
+基类为 `DumpFormatError`。函数无全局状态：先在目标同目录的临时文件上完整
+构建，成功后以“目标不存在才提交”的原子方式（硬链接）落盘；目标已存在时抛
+`FileExistsError` 且原文件不变。任何失败都删除临时文件、不触碰已存在的
+目标，同一进程随后可继续处理合法转储。
+
 ## 测试
 
 ```sh
 python3 -I tests/test_dmpcheck.py
+python3 -I tests/test_redact.py
 ```
 
-测试用的 PE/DLL 与 Minidump 均由 `tests/fixtures.py` 手工构造（不依赖 pefile），
-大尺寸转储通过稀疏文件生成；PE/重定位解析另与工作区中的 pefile 做了交叉验证。
+测试用的 PE/DLL 与 Minidump 均由 `tests/fixtures.py`、
+`tests/redact_fixtures.py` 手工构造（不依赖 pefile 或第三方 minidump 库）；
+`test_redact.py` 内置一个与实现无关的 Minidump 读取器对成品做独立交叉验证，
+并包含 8 MiB 全局记录 + 三个互相重叠的 4 MiB 线程栈、成品不超过 12 MiB 的
+验收场景。大尺寸转储通过稀疏文件生成；PE/重定位解析另与工作区中的 pefile
+做了交叉验证。
